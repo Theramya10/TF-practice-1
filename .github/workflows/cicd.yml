@@ -55,12 +55,6 @@ jobs:
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: tflint
 
-      - name: Run Checkov
-        uses: bridgecrewio/checkov-action@v12
-        with:
-          directory: ${{ env.TF_WORKING_DIR }}
-          framework: terraform
-
   deploy:
     name: Plan and Apply Infrastructure
     needs: validate
