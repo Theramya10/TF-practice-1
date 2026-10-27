@@ -1,4 +1,4 @@
-data "azurerm_resource_group" "dev" {
+data "azurerm_resource_group" "rg" {
   for_each = var.rg
   name     = each.value.name
 }

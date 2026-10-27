@@ -9,7 +9,7 @@ terraform {
     resource_group_name  = "dev"
     storage_account_name = "theramya10"
     container_name       = "theramya10"
-    key                  = "terraform.tfstate.practice2"
+    key                  = "terraform.tfstate.27.10.2026"
 
   }
 }

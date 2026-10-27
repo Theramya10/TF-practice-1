@@ -3,28 +3,25 @@ variable "rg" {
     name     = string
     location = string
   }))
-
 }
-
 variable "vnet" {
   type = map(object({
     name                = string
-    address_space       = list(string)
     location            = string
     resource_group_name = string
+    address_space       = list(string)
   }))
-
 }
-
 variable "subnet" {
   type = map(object({
     name                 = string
-    address_prefixes     = list(string)
     resource_group_name  = string
     virtual_network_name = string
+    address_prefixes     = list(string)
   }))
 
 }
+
 variable "nic" {
   type = map(object({
     name                = string
@@ -38,7 +35,6 @@ variable "nic" {
       private_ip_address_allocation = string
     })
   }))
-
 }
 variable "vm" {
   type = map(object({
