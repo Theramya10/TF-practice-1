@@ -67,22 +67,22 @@ subnet = {
   }
 }
 
-firewall = {
-  fw1 = {
-    name                 = "dev-fw"
-    location             = "centralindia"
-    resource_group_name  = "dev"
-    public_ip_name       = "dev-fw-pip"
-    virtual_network_name = "dev-vnet1"
-    subnet_name          = "AzureFirewallSubnet"
-    ip_configuration = {
-      name                          = "dev-fw-ipconfig"
-      subnet_name                   = "AzureFirewallSubnet"
-      virtual_network_name          = "dev-vnet1"
-      private_ip_address_allocation = "Dynamic"
-    }
-  }
-}
+# firewall = {
+#   fw1 = {
+#     name                 = "dev-fw"
+#     location             = "centralindia"
+#     resource_group_name  = "dev"
+#     public_ip_name       = "dev-fw-pip"
+#     virtual_network_name = "dev-vnet1"
+#     subnet_name          = "AzureFirewallSubnet"
+#     ip_configuration = {
+#       name                          = "dev-fw-ipconfig"
+#       subnet_name                   = "AzureFirewallSubnet"
+#       virtual_network_name          = "dev-vnet1"
+#       private_ip_address_allocation = "Dynamic"
+#     }
+#   }
+# }
 
 nic = {
   nic1 = {
