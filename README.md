@@ -9,19 +9,17 @@ INFRASTRUCTURE AS CODE · MODULAR ARCHITECTURE · DYNAMIC PROVISIONING
 
 Azure Master VM — Terraform Modular Infrastructure is an Infrastructure as Code project built with Terraform and the AzureRM provider.
 
-The project demonstrates how to provision Azure infrastructure through a reusable root module + child module architecture, using for_each and a strongly typed map(object(...)) configuration to manage virtual machine deployments dynamically.
+The project provisions Azure infrastructure through reusable child modules. Modules use typed `map(object(...))` inputs, `for_each`, and dynamic blocks where a resource contains repeatable nested configuration. A separate environment root selects and connects only the modules it needs.
 
-Rather than defining every Azure resource in a single configuration, the infrastructure is divided into five focused modules:
+The reusable module library covers:
 
-🏗️ RG Module — Resource Group provisioning
-🌐 VNet Module — Virtual Network configuration
-🔗 Subnet Module — Subnet provisioning
-🔌 NIC Module — Network Interface configuration
-🖥️ VM Module — Azure Virtual Machine deployment
+- **Foundation and networking:** Resource Group creation and lookup, VNets, subnets, subnet associations, peering, NSGs, route tables, Public IPs, Private DNS, and Private Endpoints.
+- **Network services:** Bastion, Firewall, Firewall Policy, Load Balancer, and Application Gateway.
+- **Web security:** Reusable Application Gateway WAF policies with managed OWASP rules.
+- **Platform services:** Key Vault, managed identities, RBAC assignments, ACR, AKS, and VMs.
+- **Operations:** Log Analytics workspaces and diagnostic settings.
 
-The root module acts as the orchestration layer, while each child module encapsulates its own resource configuration.
-
-Design philosophy: Modular by design. Dynamic by default. Scalable by architecture.
+Keep environment-specific values, Terraform state configuration, and deployment pipelines in the consuming environment repository. Pin module sources to released version tags rather than a moving branch. Design philosophy: modular by design, dynamic by default, and explicit about dependencies.
 🛰️ Infrastructure Architecture
 mermaid
 flowchart TD
@@ -62,35 +60,66 @@ TF-practice-1/
 │
 ├── README.md
 │
-├── main.tf
-├── variables.tf
-├── terraform.tfvars
-├── providers.tf
+├── dev/
+│   ├── main.tf
+│   ├── variables.tf
+│   ├── terraform.tfvars
+│   ├── outputs.tf
+│   └── provides.tf
 │
 └── module/
-    │
-    ├── rg/
-    │   ├── main.tf
-    │   └── variables.tf
-    │
-    ├── vnet/
-    │   ├── main.tf
-    │   └── variables.tf
-    │
-    ├── subnet/
-    │   ├── main.tf
-    │   └── variables.tf
-    │
+    ├── application_gateway/
+    ├── acr/
+    ├── aks/
+    ├── bastion/
+    ├── diagnostic_settings/
+    ├── firewall/
+    ├── firewall_policy/
+    ├── identity/
+    ├── keyvault/
+    ├── load_balancer/
+    ├── log_analytics/
     ├── nic/
-    │   ├── main.tf
-    │   └── variables.tf
-    │
-    └── vm/
-        ├── main.tf
-        └── variables.tf
+    ├── nsg/
+    ├── peering/
+    ├── private_dns_zone/
+    ├── private_endpoint/
+    ├── public_ip/
+    ├── resource_group/
+    ├── rg/                     # Look up existing Resource Groups
+    ├── role_assignment/
+    ├── route_table/
+    ├── subnet/
+    ├── subnet_association/
+    ├── vm/
+    ├── vnet/
+    └── waf_policy/
 
 
-Note: This structure reflects the intended layout. Add outputs.tf files where needed to expose resource IDs and other values between modules.
+Each module owns its resource configuration, typed input variables, outputs, and AzureRM provider requirement. The `dev/` root is still present in this working tree as an example; environment roots and branch-specific caller pipelines are planned for a separate repository.
+
+The GitHub Actions workflow runs formatting and validation checks for `dev/` and `tests/module_validation/` on pull requests. After a push to `main`, its deployment job is gated by the `terraform-dev` GitHub Environment and then plans and applies the dev root. Configure required reviewers and restrict that environment to `main` in repository settings; also protect `main` with required pull requests and the validation check.
+
+The `dev/` example uses a hub-and-spoke layout with symmetric Azure Firewall inspection. The Application Gateway WAF_v2 backend pool targets VM1's private IP directly; a specific route on the Application Gateway subnet sends that backend traffic through Azure Firewall, while its `0.0.0.0/0` route remains pointed to `Internet` for the v2 control plane. VM1 has return routes to the Application Gateway subnet and VM2 through the Firewall; VM2's route back to VM1 also uses the Firewall. Both VM subnets send default egress through the Firewall. Network rules allow only the configured App Gateway-to-VM1 and VM1-to-VM2 ports, plus HTTP/HTTPS egress. Private-to-private Firewall network traffic preserves source IPs, and the NSGs allow the actual source subnet rather than the Firewall subnet. No broad hub CIDR route or Firewall DNAT is used. See [Application Gateway UDR guidance](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#supported-user-defined-routes); Microsoft notes that subnet UDRs can affect backend health reporting and telemetry.
+
+The example listener uses HTTP on port 80 because no TLS certificate or hostname was supplied. Configure HTTPS with a Key Vault-backed certificate before exposing a production workload. The VM administrator passwords are sensitive inputs and must be provided outside `terraform.tfvars`, for example as a JSON map keyed by VM key through `TF_VAR_vm_admin_passwords`.
+
+Terraform provisions the VMs and network path but doesn't install the frontend or backend application. VM1 must serve HTTP on port 80 for the Application Gateway health probe to become healthy; VM2 must listen on the configured backend port (80 by default). Because both VMs are private-only, administrative access must come through a separately deployed Bastion host or an existing VPN/private connection; this dev root doesn't deploy Bastion.
+
+For new Private Endpoint configurations, create the Private DNS zones and VNet links with `private_dns_zone/`, then pass the resulting zone IDs to `private_endpoint/`. The endpoint module retains its inline DNS option for the existing `dev/` example; do not manage the same zone from both modules.
+
+An environment root can consume a released module without copying its source:
+
+```hcl
+module "keyvault" {
+  source   = "git::https://github.com/<ORG>/<MODULE_REPO>.git//module/keyvault?ref=v1.0.0"
+  keyvault = var.keyvault
+}
+```
+
+Declare and pin the AzureRM provider version in each root. This repository omits `.terraform.lock.hcl` files by project policy; for production environment roots, retaining the lock file is recommended to make provider selections reproducible. Update module tags through reviewed pull requests.
+
+The `terraform-dev` GitHub Environment requires Azure OIDC configuration and the `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`, and `VM_ADMIN_PASSWORDS` Actions secrets. Configure a federated identity credential for this repository and environment, and grant the identity the required Azure permissions for both the Terraform state storage account and deployed resources. `VM_ADMIN_PASSWORDS` must be a JSON object keyed by the VM map keys.
 
 ⚙️ Technology Stack
 Technology	Role

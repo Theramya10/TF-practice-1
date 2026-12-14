@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,7 +34,6 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
 
       - name: Terraform Format Check
-        working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform fmt -check -recursive
 
       - name: Terraform Init (without backend)
@@ -42,6 +42,14 @@ jobs:
 
       - name: Terraform Validate
         working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform validate
+
+      - name: Initialize reusable module validation
+        working-directory: ./tests/module_validation
+        run: terraform init -backend=false -input=false
+
+      - name: Validate reusable modules
+        working-directory: ./tests/module_validation
         run: terraform validate
 
       - name: Setup TFLint
@@ -56,25 +64,29 @@ jobs:
         run: tflint
 
   deploy:
-    name: Plan and Apply Infrastructure
+    name: Plan and Apply Dev Infrastructure
     needs: validate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
+    environment: terraform-dev
 
     permissions:
       contents: read
       id-token: write
 
     concurrency:
-      group: terraform-production
+      group: terraform-dev
       cancel-in-progress: false
 
     env:
       ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
       ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
       ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+      TF_VAR_vm_admin_passwords: ${{ secrets.VM_ADMIN_PASSWORDS }}
 
     steps:
       - name: Checkout code
@@ -104,6 +116,8 @@ jobs:
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform apply -input=false -auto-approve tfplan
       
-      - name: Terraform Destroy (Cleanup)
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform destroy -input=false -auto-approve
+      # Destruction is intentionally excluded from the normal deployment pipeline.
+      # Use a separately approved, manually triggered workflow when teardown is required.
+      # - name: Terraform Destroy (Cleanup)
+      #   working-directory: ${{ env.TF_WORKING_DIR }}
+      #   run: terraform destroy -input=false -auto-approve

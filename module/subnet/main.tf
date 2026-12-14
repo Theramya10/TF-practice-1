@@ -5,3 +5,9 @@ resource "azurerm_subnet" "subnet" {
   virtual_network_name = each.value.virtual_network_name
   address_prefixes     = each.value.address_prefixes
 }
+
+# i can comment below thing
+
+output "subnet_ids" {
+  value = { for k, v in azurerm_subnet.subnet : k => v.id }
+}

@@ -14,12 +14,12 @@ resource "azurerm_kubernetes_cluster" "aks" {
 
   default_node_pool {
     node_count     = each.value.default_node_pool.node_count
-    name           = each.value.default_node_pool.name      
-    vm_size        = each.value.default_node_pool.vm_size   
+    name           = each.value.default_node_pool.name
+    vm_size        = each.value.default_node_pool.vm_size
     vnet_subnet_id = data.azurerm_subnet.aks_subnet[each.key].id
   }
 
-node_provisioning_profile {
+  node_provisioning_profile {
     mode = "Manual"
   }
 
