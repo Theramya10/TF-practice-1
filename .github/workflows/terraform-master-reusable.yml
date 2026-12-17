@@ -1,0 +1,174 @@
+name: Master Reusable Terraform Pipeline
+
+on:
+  workflow_call:
+    inputs:
+      environment_name:
+        description: "GitHub Environment name (e.g. Dev, QA, Prod)"
+        required: true
+        type: string
+      state_key:
+        description: "Remote state blob key inside container theramya10 (e.g. dev.tfstate)"
+        required: true
+        type: string
+      working_directory:
+        description: "Path to the Terraform root directory in the caller repository"
+        required: false
+        type: string
+        default: "."
+      tf_version:
+        description: "Terraform CLI version"
+        required: false
+        type: string
+        default: "1.11.4"
+      run_apply:
+        description: "Run terraform apply after plan succeeds"
+        required: false
+        type: boolean
+        default: false
+      run_tflint:
+        description: "Run TFLint static analysis during validation"
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      ARM_CLIENT_ID:
+        required: true
+      ARM_TENANT_ID:
+        required: true
+      ARM_SUBSCRIPTION_ID:
+        required: true
+      MODULES_REPO_TOKEN:
+        description: "Optional read-only PAT if TF-practice-1 is a private repository"
+        required: false
+      VM_ADMIN_PASSWORDS:
+        description: "Optional JSON map of VM passwords; omit when using random_password"
+        required: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  validate:
+    name: Validate (${{ inputs.environment_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Caller Repository
+        uses: actions/checkout@v6
+
+      - name: Configure Git Auth for Private Module Repo
+        env:
+          MODULES_REPO_TOKEN: ${{ secrets.MODULES_REPO_TOKEN }}
+        run: |
+          if [ -n "$MODULES_REPO_TOKEN" ]; then
+            git config --global url."https://x-access-token:${MODULES_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ inputs.tf_version }}
+
+      - name: Terraform Format Check
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init (Validation Only)
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform Validate
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform validate
+
+      - name: Setup TFLint
+        if: inputs.run_tflint
+        uses: terraform-linters/setup-tflint@v4
+
+      - name: Run TFLint
+        if: inputs.run_tflint
+        working-directory: ${{ inputs.working_directory }}
+        run: |
+          tflint --init
+          tflint
+
+  deploy:
+    name: Plan & Apply (${{ inputs.environment_name }})
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    environment: ${{ inputs.environment_name }}
+
+    permissions:
+      contents: read
+      id-token: write
+
+    concurrency:
+      group: ${{ inputs.environment_name }}
+      cancel-in-progress: false
+
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+
+    steps:
+      - name: Checkout Caller Repository
+        uses: actions/checkout@v6
+
+      - name: Configure Git Auth for Private Module Repo
+        env:
+          MODULES_REPO_TOKEN: ${{ secrets.MODULES_REPO_TOKEN }}
+        run: |
+          if [ -n "$MODULES_REPO_TOKEN" ]; then
+            git config --global url."https://x-access-token:${MODULES_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+
+      - name: Set Optional VM Admin Passwords
+        env:
+          VM_ADMIN_PASSWORDS: ${{ secrets.VM_ADMIN_PASSWORDS }}
+        run: |
+          if [ -n "$VM_ADMIN_PASSWORDS" ]; then
+            {
+              echo 'TF_VAR_vm_admin_passwords<<EOF'
+              printf '%s\n' "$VM_ADMIN_PASSWORDS"
+              echo 'EOF'
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ inputs.tf_version }}
+
+      - name: Azure Login using OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.ARM_CLIENT_ID }}
+          tenant-id: ${{ secrets.ARM_TENANT_ID }}
+          subscription-id: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init (Remote State)
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform init -input=false -backend-config="key=${{ inputs.state_key }}"
+
+      - name: Terraform Plan
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Terraform Apply
+        if: inputs.run_apply
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform apply -input=false -auto-approve tfplan
+      #- name: Terraform Destroy
+        #if: #inputs.run_destroy
+        #working-directory: #${{ inputs.working_directory }}
+        #run: terraform destroy -input=false -auto-approve tfplan
