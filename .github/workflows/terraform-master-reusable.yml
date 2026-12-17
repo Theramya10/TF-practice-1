@@ -31,6 +31,16 @@ on:
         required: false
         type: boolean
         default: true
+      backend_resource_group:
+        description: "Resource group hosting the Terraform state storage account"
+        required: false
+        type: string
+        default: "dev"
+      backend_storage_account:
+        description: "Storage account name hosting the Terraform state container"
+        required: false
+        type: string
+        default: "theramya10"
     secrets:
       ARM_CLIENT_ID:
         required: true
@@ -156,6 +166,24 @@ jobs:
           tenant-id: ${{ secrets.ARM_TENANT_ID }}
           subscription-id: ${{ secrets.ARM_SUBSCRIPTION_ID }}
 
+      - name: Allow GitHub Runner IP on State Storage Firewall
+        id: runner_ip
+        run: |
+          DEFAULT_ACTION=$(az storage account show \
+            --resource-group "${{ inputs.backend_resource_group }}" \
+            --name "${{ inputs.backend_storage_account }}" \
+            --query "networkRuleSet.defaultAction" -o tsv)
+          if [ "$DEFAULT_ACTION" = "Deny" ]; then
+            RUNNER_IP=$(curl -fsSL https://api.ipify.org)
+            echo "Adding runner IP $RUNNER_IP to storage firewall..."
+            az storage account network-rule add \
+              --resource-group "${{ inputs.backend_resource_group }}" \
+              --account-name "${{ inputs.backend_storage_account }}" \
+              --ip-address "$RUNNER_IP"
+            echo "ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
+            sleep 30
+          fi
+
       - name: Terraform Init (Remote State)
         working-directory: ${{ inputs.working_directory }}
         run: terraform init -input=false -backend-config="key=${{ inputs.state_key }}"
@@ -168,3 +196,11 @@ jobs:
         if: inputs.run_apply
         working-directory: ${{ inputs.working_directory }}
         run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Remove GitHub Runner IP from State Storage Firewall
+        if: always() && steps.runner_ip.outputs.ip != ''
+        run: |
+          az storage account network-rule remove \
+            --resource-group "${{ inputs.backend_resource_group }}" \
+            --account-name "${{ inputs.backend_storage_account }}" \
+            --ip-address "${{ steps.runner_ip.outputs.ip }}"
