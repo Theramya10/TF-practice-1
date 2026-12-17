@@ -1,12 +1,12 @@
 locals {
   network_security_group_associations = {
     for key, association in var.subnet_associations : key => association
-    if association.network_security_group_id != null
+    if association.associate_nsg
   }
 
   route_table_associations = {
     for key, association in var.subnet_associations : key => association
-    if association.route_table_id != null
+    if association.associate_route_table
   }
 }
 

@@ -1,0 +1,36 @@
+name: Child Module Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-modules:
+    name: Format and Validate 26 Modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Child Modules
+        uses: actions/checkout@v6
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init (Module Validation)
+        working-directory: ./tests/module_validation
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform Validate (Module Validation)
+        working-directory: ./tests/module_validation
+        run: terraform validate

@@ -1,5 +1,8 @@
-**/.terraform/
-**/.terraform.lock.hcl
-**/*.tfstate
-**/*.tfstate.*
-**/*.tfplan
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.log
+*.auto.tfvars
+local-secrets.tfvars
+.DS_Store
