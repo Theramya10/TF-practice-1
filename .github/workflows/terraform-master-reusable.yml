@@ -168,7 +168,3 @@ jobs:
         if: inputs.run_apply
         working-directory: ${{ inputs.working_directory }}
         run: terraform apply -input=false -auto-approve tfplan
-      #- name: Terraform Destroy
-        #if: #inputs.run_destroy
-        #working-directory: #${{ inputs.working_directory }}
-        #run: terraform destroy -input=false -auto-approve tfplan
