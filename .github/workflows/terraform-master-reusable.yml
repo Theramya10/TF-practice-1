@@ -142,6 +142,14 @@ jobs:
             git config --global url."https://x-access-token:${MODULES_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           fi
 
+      - name: Verify Required Azure OIDC Secrets Are Present
+        run: |
+          if [ -z "$ARM_CLIENT_ID" ] || [ -z "$ARM_TENANT_ID" ] || [ -z "$ARM_SUBSCRIPTION_ID" ]; then
+            echo "One or more required Azure OIDC secrets (ARM_CLIENT_ID, ARM_TENANT_ID, ARM_SUBSCRIPTION_ID) are empty."
+            exit 1
+          fi
+          echo "All required Azure OIDC secrets are populated."
+
       - name: Set Optional VM Admin Passwords
         env:
           VM_ADMIN_PASSWORDS: ${{ secrets.VM_ADMIN_PASSWORDS }}
@@ -179,9 +187,10 @@ jobs:
             az storage account network-rule add \
               --resource-group "${{ inputs.backend_resource_group }}" \
               --account-name "${{ inputs.backend_storage_account }}" \
-              --ip-address "$RUNNER_IP"
+              --ip-address "$RUNNER_IP" \
+              -o none
             echo "ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
-            sleep 30
+            sleep 45
           fi
 
       - name: Terraform Init (Remote State)
@@ -190,12 +199,12 @@ jobs:
 
       - name: Terraform Plan
         working-directory: ${{ inputs.working_directory }}
-        run: terraform plan -input=false -out=tfplan
+        run: terraform plan -input=false -out=tfplan 2>&1
 
       - name: Terraform Apply
         if: inputs.run_apply
         working-directory: ${{ inputs.working_directory }}
-        run: terraform apply -input=false -auto-approve tfplan
+        run: terraform apply -input=false -auto-approve tfplan 2>&1
 
       - name: Remove GitHub Runner IP from State Storage Firewall
         if: always() && steps.runner_ip.outputs.ip != ''
@@ -203,4 +212,5 @@ jobs:
           az storage account network-rule remove \
             --resource-group "${{ inputs.backend_resource_group }}" \
             --account-name "${{ inputs.backend_storage_account }}" \
-            --ip-address "${{ steps.runner_ip.outputs.ip }}"
+            --ip-address "${{ steps.runner_ip.outputs.ip }}" \
+            -o none
