@@ -177,8 +177,7 @@ jobs:
             RUNNER_IP=$(curl -fsSL https://api.ipify.org)
             echo "Adding runner IP $RUNNER_IP to storage firewall..."
             az storage account network-rule add \
-echo "logging-test-ok"
-lastlog 20              --resource-group "${{ inputs.backend_resource_group }}" \
+              --resource-group "${{ inputs.backend_resource_group }}" \
               --account-name "${{ inputs.backend_storage_account }}" \
               --ip-address "$RUNNER_IP"
             echo "ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
