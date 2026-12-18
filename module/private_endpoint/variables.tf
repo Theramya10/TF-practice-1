@@ -15,8 +15,13 @@ variable "private_endpoints" {
   validation {
     condition = alltrue([
       for endpoint in values(var.private_endpoints) :
-      (endpoint.private_dns_zone_ids != null && length(endpoint.private_dns_zone_ids) > 0) ||
-      (endpoint.private_dns_zone_ids == null && endpoint.dns_zone_name != null && length(endpoint.vnet_links) > 0)
+      endpoint.private_dns_zone_ids != null
+      ? length(endpoint.private_dns_zone_ids) > 0
+      : (
+        endpoint.dns_zone_name != null &&
+        endpoint.dns_zone_name != "" &&
+        (endpoint.vnet_links != null ? length(endpoint.vnet_links) > 0 : false)
+      )
     ])
     error_message = "Each Private Endpoint must use external Private DNS zone IDs or define a DNS zone name and VNet links."
   }
