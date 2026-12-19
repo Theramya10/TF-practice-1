@@ -8,7 +8,19 @@ on:
         required: true
         type: string
       state_key:
-        description: "Remote state blob key inside container theramya10 (e.g. dev.tfstate)"
+        description: "Remote state blob key inside state container (e.g. dev.tfstate)"
+        required: true
+        type: string
+      backend_resource_group:
+        description: "Resource group hosting the client Terraform state storage account"
+        required: true
+        type: string
+      backend_storage_account:
+        description: "Storage account name hosting the client Terraform state container"
+        required: true
+        type: string
+      backend_container_name:
+        description: "Blob container name holding Terraform state files"
         required: true
         type: string
       working_directory:
@@ -31,16 +43,11 @@ on:
         required: false
         type: boolean
         default: true
-      backend_resource_group:
-        description: "Resource group hosting the Terraform state storage account"
+      runner_labels:
+        description: "JSON array of runner labels, e.g. [\"ubuntu-latest\"] or [\"self-hosted\",\"linux\",\"dev\"]"
         required: false
         type: string
-        default: "dev"
-      backend_storage_account:
-        description: "Storage account name hosting the Terraform state container"
-        required: false
-        type: string
-        default: "theramya10"
+        default: '["ubuntu-latest"]'
     secrets:
       ARM_CLIENT_ID:
         required: true
@@ -49,7 +56,7 @@ on:
       ARM_SUBSCRIPTION_ID:
         required: true
       MODULES_REPO_TOKEN:
-        description: "Optional read-only PAT if TF-practice-1 is a private repository"
+        description: "Optional read-only PAT or token if TF-practice-1 is private"
         required: false
       VM_ADMIN_PASSWORDS:
         description: "Optional JSON map of VM passwords; omit when using random_password"
@@ -61,11 +68,15 @@ env:
 jobs:
   validate:
     name: Validate (${{ inputs.environment_name }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 20
 
     permissions:
       contents: read
+
+    concurrency:
+      group: terraform-validate-${{ inputs.environment_name }}-${{ github.ref }}
+      cancel-in-progress: true
 
     steps:
       - name: Checkout Caller Repository
@@ -110,7 +121,7 @@ jobs:
   deploy:
     name: Plan & Apply (${{ inputs.environment_name }})
     needs: validate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 45
 
     environment: ${{ inputs.environment_name }}
@@ -120,7 +131,7 @@ jobs:
       id-token: write
 
     concurrency:
-      group: ${{ inputs.environment_name }}
+      group: terraform-${{ inputs.environment_name }}-${{ inputs.state_key }}
       cancel-in-progress: false
 
     env:
@@ -176,26 +187,45 @@ jobs:
 
       - name: Allow GitHub Runner IP on State Storage Firewall
         id: runner_ip
+        env:
+          BACKEND_RG: ${{ inputs.backend_resource_group }}
+          BACKEND_SA: ${{ inputs.backend_storage_account }}
         run: |
+          PUBLIC_ACCESS=$(az storage account show \
+            --resource-group "$BACKEND_RG" \
+            --name "$BACKEND_SA" \
+            --query "publicNetworkAccess" -o tsv)
           DEFAULT_ACTION=$(az storage account show \
-            --resource-group "${{ inputs.backend_resource_group }}" \
-            --name "${{ inputs.backend_storage_account }}" \
+            --resource-group "$BACKEND_RG" \
+            --name "$BACKEND_SA" \
             --query "networkRuleSet.defaultAction" -o tsv)
-          if [ "$DEFAULT_ACTION" = "Deny" ]; then
+          if [ "$PUBLIC_ACCESS" != "Disabled" ] && [ "$DEFAULT_ACTION" = "Deny" ]; then
             RUNNER_IP=$(curl -fsSL https://api.ipify.org)
             echo "Adding runner IP $RUNNER_IP to storage firewall..."
             az storage account network-rule add \
-              --resource-group "${{ inputs.backend_resource_group }}" \
-              --account-name "${{ inputs.backend_storage_account }}" \
+              --resource-group "$BACKEND_RG" \
+              --account-name "$BACKEND_SA" \
               --ip-address "$RUNNER_IP" \
               -o none
             echo "ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
             sleep 45
+          else
+            echo "Skipping firewall rule (publicNetworkAccess=$PUBLIC_ACCESS, defaultAction=$DEFAULT_ACTION)."
           fi
 
       - name: Terraform Init (Remote State)
         working-directory: ${{ inputs.working_directory }}
-        run: terraform init -input=false -backend-config="key=${{ inputs.state_key }}"
+        env:
+          BACKEND_RG: ${{ inputs.backend_resource_group }}
+          BACKEND_SA: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container_name }}
+          STATE_KEY: ${{ inputs.state_key }}
+        run: |
+          terraform init -input=false \
+            -backend-config="resource_group_name=${BACKEND_RG}" \
+            -backend-config="storage_account_name=${BACKEND_SA}" \
+            -backend-config="container_name=${BACKEND_CONTAINER}" \
+            -backend-config="key=${STATE_KEY}" 2>&1
 
       - name: Terraform Plan
         working-directory: ${{ inputs.working_directory }}
@@ -208,9 +238,13 @@ jobs:
 
       - name: Remove GitHub Runner IP from State Storage Firewall
         if: always() && steps.runner_ip.outputs.ip != ''
+        env:
+          BACKEND_RG: ${{ inputs.backend_resource_group }}
+          BACKEND_SA: ${{ inputs.backend_storage_account }}
+          RUNNER_IP: ${{ steps.runner_ip.outputs.ip }}
         run: |
           az storage account network-rule remove \
-            --resource-group "${{ inputs.backend_resource_group }}" \
-            --account-name "${{ inputs.backend_storage_account }}" \
-            --ip-address "${{ steps.runner_ip.outputs.ip }}" \
+            --resource-group "$BACKEND_RG" \
+            --account-name "$BACKEND_SA" \
+            --ip-address "$RUNNER_IP" \
             -o none
